@@ -1,0 +1,139 @@
+---
+title: "auditor.py — Claude-powered document-grounded analysis"
+description: "analyze_with_claude() builds a strict system prompt from guideline chunks and sends scraped website data to Claude for structured, citation-backed SEO analysis."
+---
+
+The auditor module is the analytical core of the pipeline. It takes the TF-IDF-retrieved guideline chunks produced by the `Retriever` and the formatted website data string produced by `format_scraped_data()`, assembles a tightly constrained system prompt, and calls the Claude API. Every finding Claude returns is grounded exclusively in the provided guideline documents — the system prompt prohibits the use of general SEO knowledge or any outside information.
+
+## `analyze_with_claude(client, relevant_chunks, website_data_str) -> str`
+
+```python
+def analyze_with_claude(
+    client: anthropic.Anthropic,
+    relevant_chunks: list[dict],
+    website_data_str: str,
+) -> str:
+```
+
+Builds the document context, constructs the system prompt, calls the Claude API, and returns the raw audit report text.
+
+### Parameters
+
+<ParamField path="client" type="anthropic.Anthropic" required>
+  An authenticated `anthropic.Anthropic` client instance. The caller is responsible for initialising the client with a valid API key before passing it here.
+</ParamField>
+
+<ParamField path="relevant_chunks" type="list[dict]" required>
+  The list of guideline chunks returned by `Retriever.get_relevant_chunks()`. Each dict must contain at least `"filename"` and `"text"` keys. These chunks are grouped by filename and embedded verbatim into the system prompt via `_build_doc_context()`.
+</ParamField>
+
+<ParamField path="website_data_str" type="str" required>
+  The multi-section plain-text string produced by `format_scraped_data()`. It is inserted into the user message after the instruction to audit the website.
+</ParamField>
+
+**Model configuration:**
+
+| Parameter    | Value                      |
+|--------------|---------------------------|
+| `model`      | `claude-sonnet-4-20250514` |
+| `max_tokens` | `4096`                     |
+
+```python
+response = client.messages.create(
+    model="claude-sonnet-4-20250514",
+    max_tokens=4096,
+    system=system_prompt,
+    messages=[{"role": "user", "content": user_message}],
+)
+return response.content[0].text
+```
+
+---
+
+## `_build_doc_context(chunks: list[dict]) -> str`
+
+```python
+def _build_doc_context(chunks: list[dict]) -> str:
+```
+
+An internal helper that groups chunks by their `"filename"` key and concatenates them under labelled headers:
+
+```python
+grouped: dict[str, list[str]] = {}
+for chunk in chunks:
+    grouped.setdefault(chunk["filename"], []).append(chunk["text"])
+parts = []
+for filename, texts in grouped.items():
+    body = "\n\n".join(texts)
+    parts.append(f"=== FROM: {filename} ===\n{body}")
+return "\n\n".join(parts)
+```
+
+Each document's contribution is prefixed with `=== FROM: {filename} ===` so that Claude can cite exact filenames when it reports issues.
+
+---
+
+## System prompt rules
+
+The system prompt embeds six strict behavioural constraints that Claude must follow throughout the audit:
+
+```text
+YOUR STRICT RULES:
+1. Base EVERY finding ONLY on the guideline documents provided below.
+2. Do NOT use general SEO knowledge, personal expertise, or any outside information.
+3. If something is not mentioned in the documents, do not flag it.
+4. For every issue you find, cite the exact document filename it comes from.
+5. Be exhaustive — check every data point in the website data against the guidelines.
+6. If the website meets a guideline correctly, list it under PASSED.
+```
+
+<Warning>
+Changing or weakening these rules will cause Claude to supplement the analysis with general SEO knowledge, making audit results non-reproducible across different guideline document sets.
+</Warning>
+
+---
+
+## Output format
+
+Claude is instructed to respond using a fixed five-section structure. The auditor returns this text verbatim; no post-processing is applied.
+
+```text
+════════════════════════════════════════════
+WEBSITE AUDIT REPORT
+════════════════════════════════════════════
+
+🔴 CRITICAL ISSUES  (key ranking guidelines violated — fix immediately)
+────────────────────────────────────────────
+1. [Issue Title]
+   • Problem:   [what is wrong on the website]
+   • Guideline: [filename — what it requires]
+   • Fix:       [exactly what to change]
+
+🟡 MODERATE ISSUES  (hurts ranking but not catastrophic)
+────────────────────────────────────────────
+[same format]
+
+🟢 MINOR ISSUES  (small improvements recommended)
+────────────────────────────────────────────
+[same format]
+
+✅ PASSED  (guidelines the website already meets)
+────────────────────────────────────────────
+- [item]: [brief note]
+
+📋 SUMMARY
+────────────────────────────────────────────
+[2–3 sentences. Overall ranking health based strictly on the documents.]
+```
+
+| Section          | Severity                                        |
+|------------------|-------------------------------------------------|
+| CRITICAL ISSUES  | Key ranking guidelines violated — fix immediately |
+| MODERATE ISSUES  | Hurts ranking but not catastrophic              |
+| MINOR ISSUES     | Small improvements recommended                  |
+| PASSED           | Guidelines the website already meets            |
+| SUMMARY          | 2–3 sentence overall assessment                 |
+
+<Note>
+The `save_report()` function in `report_writer.py` expects the raw string returned by `analyze_with_claude()` and prepends a file header before writing to disk. No reformatting is needed between the two calls.
+</Note>

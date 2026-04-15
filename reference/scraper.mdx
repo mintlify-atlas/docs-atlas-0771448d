@@ -1,0 +1,145 @@
+---
+title: "scraper.py — website scraping and signal extraction"
+description: "scrape_website() fetches a URL and extracts 20+ on-page SEO signals. format_scraped_data() converts the result dict into a structured string for Claude."
+---
+
+The scraper module is the entry point for all data collection. It issues a single HTTP GET request against the target URL, parses the returned HTML with BeautifulSoup, and extracts over twenty SEO signals covering technical metadata, Open Graph tags, Twitter Card tags, heading structure, image alt-text coverage, internal and external link counts, structured data blocks, and a cleaned body-text sample. The result is a plain Python dict that can be passed directly into `format_scraped_data()` before being forwarded to the auditor.
+
+## `scrape_website(url: str) -> dict | None`
+
+```python
+def scrape_website(url: str) -> dict | None:
+```
+
+Fetches `url` and returns a dict of SEO signals, or `None` if the request fails.
+
+**URL normalisation** — if the supplied string does not begin with `http://` or `https://`, the function prepends `https://` automatically:
+
+```python
+if not url.startswith(("http://", "https://")):
+    url = "https://" + url
+```
+
+**Request configuration** — a 15-second timeout and a Chrome 120 User-Agent header are applied to every request so that servers behave as though they are serving a real browser:
+
+```python
+headers = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) "
+        "Chrome/120.0.0.0 Safari/537.36"
+    )
+}
+resp = requests.get(url, headers=headers, timeout=15)
+resp.raise_for_status()
+```
+
+Any `requests.exceptions.RequestException` (connection error, timeout, non-2xx status) causes the function to print a diagnostic message and return `None`.
+
+<Note>
+The body-text sample is produced after stripping `<script>`, `<style>`, `<nav>`, `<footer>`, `<header>`, and `<aside>` elements, then collapsing whitespace and truncating to 4,000 characters. This keeps the downstream token count predictable.
+</Note>
+
+### Return fields
+
+<ResponseField name="url" type="string" required>
+  The fully-qualified URL that was fetched, after `https://` normalisation.
+</ResponseField>
+
+<ResponseField name="is_https" type="boolean" required>
+  `True` when the resolved URL starts with `https://`.
+</ResponseField>
+
+<ResponseField name="page_size_kb" type="number" required>
+  Raw HTML size in kilobytes, rounded to one decimal place (`len(html.encode("utf-8")) / 1024`).
+</ResponseField>
+
+<ResponseField name="lang" type="string" required>
+  Value of the `lang` attribute on the root `<html>` element, or `"NOT FOUND"` when absent.
+</ResponseField>
+
+<ResponseField name="title" type="string" required>
+  Inner text of `<title>`, stripped of leading and trailing whitespace, or `"NOT FOUND"`.
+</ResponseField>
+
+<ResponseField name="title_length" type="number" required>
+  Character count of the title string.
+</ResponseField>
+
+<ResponseField name="meta_description" type="string" required>
+  Content of `<meta name="description">`, or `"NOT FOUND"`.
+</ResponseField>
+
+<ResponseField name="meta_description_length" type="number" required>
+  Character count of the meta description, or `0` when the tag is absent.
+</ResponseField>
+
+<ResponseField name="h1_tags" type="string[]" required>
+  All H1 text nodes on the page.
+</ResponseField>
+
+<ResponseField name="h2_tags" type="string[]" required>
+  Up to 15 H2 text nodes.
+</ResponseField>
+
+<ResponseField name="total_images" type="number" required>
+  Total count of `<img>` elements found in the parsed HTML.
+</ResponseField>
+
+<ResponseField name="images_missing_alt_count" type="number" required>
+  Number of `<img>` elements with an absent or blank `alt` attribute.
+</ResponseField>
+
+<ResponseField name="internal_links_count" type="number" required>
+  Unique internal hrefs (same `netloc` as the target URL), excluding `#` anchors and `mailto:`/`tel:`/`javascript:` schemes.
+</ResponseField>
+
+<ResponseField name="external_links_count" type="number" required>
+  Unique external hrefs pointing to a different domain.
+</ResponseField>
+
+<ResponseField name="schema_count" type="number" required>
+  Number of `<script type="application/ld+json">` blocks found on the page.
+</ResponseField>
+
+<ResponseField name="body_text_sample" type="string" required>
+  Cleaned, whitespace-collapsed body text truncated at 4,000 characters.
+</ResponseField>
+
+The dict also includes `meta_keywords`, `robots_meta`, `viewport_meta`, `canonical_url`, `og_title`, `og_description`, `og_image`, `og_type`, `og_url`, `twitter_card`, `twitter_title`, `h3_tags`, `h4_tags`, `images_missing_alt_sample`, `empty_anchor_count`, and `has_schema`.
+
+---
+
+## `format_scraped_data(data: dict) -> str`
+
+```python
+def format_scraped_data(data: dict) -> str:
+```
+
+Converts the dict returned by `scrape_website()` into a multi-section plain-text string suitable for inclusion in a Claude prompt. Each section is separated by a labelled horizontal rule.
+
+```python
+def format_scraped_data(data: dict) -> str:
+    return "\n".join([
+        "── TECHNICAL ─────────────────────────────────────",
+        f"URL:               {data['url']}",
+        f"HTTPS:             {'Yes' if data['is_https'] else 'NO — HTTP only'}",
+        f"Page Size:         {data['page_size_kb']} KB",
+        f"HTML Lang attr:    {data['lang']}",
+        "",
+        "── TITLE & META ──────────────────────────────────",
+        f"Title:             {data['title']}",
+        f"Title Length:      {data['title_length']} characters",
+        f"Meta Description:  {data['meta_description']}",
+        f"Meta Desc Length:  {data['meta_description_length']} characters",
+        ...
+        "── BODY TEXT SAMPLE (first 4000 chars) ───────────",
+        data['body_text_sample'],
+    ])
+```
+
+The full output contains eight labelled sections: **TECHNICAL**, **TITLE & META**, **OPEN GRAPH**, **TWITTER CARD**, **HEADINGS**, **IMAGES**, **LINKS**, and **STRUCTURED DATA**, followed by the body-text sample.
+
+<Tip>
+Pass the string returned by `format_scraped_data()` directly to `analyze_with_claude()` as the `website_data_str` argument. The fixed section headers help Claude locate specific signals without re-parsing the raw dict.
+</Tip>

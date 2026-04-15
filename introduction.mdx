@@ -1,0 +1,71 @@
+---
+title: "GenAI SEO Optimizer: document-grounded SEO auditing"
+description: "GenAI SEO Optimizer uses Claude and TF-IDF retrieval to audit websites strictly against your own guideline documents — no outside SEO knowledge applied."
+---
+
+GenAI SEO Optimizer is a Python CLI tool that scrapes a target website and audits it against a set of SEO guideline `.txt` files you provide. Every finding is grounded exclusively in your documents — Claude is instructed to never apply general SEO knowledge or any outside information. If a rule isn't in your files, it won't appear in the report.
+
+## What the tool does
+
+You supply the guidelines. The tool handles the rest: loading your `.txt` files once at startup, building a retrieval index, scraping any URL you enter, selecting the most relevant guideline chunks for that page, and passing everything to Claude for analysis. The result is a structured report that cites the exact guideline document behind every issue.
+
+This makes the auditor a precise compliance checker against _your_ rules rather than a generic SEO scanner.
+
+## Why it's different
+
+Most AI SEO tools mix your content with the model's own training data, which means findings reflect the model's general knowledge as much as your actual requirements. GenAI SEO Optimizer eliminates that by placing Claude under a strict system prompt:
+
+> "Base EVERY finding ONLY on the guideline documents provided. Do NOT use general SEO knowledge, personal expertise, or any outside information."
+
+The retrieval layer reinforces this. Only the guideline chunks most relevant to the page being audited are sent to Claude, keeping the context focused and the findings traceable.
+
+## The pipeline
+
+Each audit session follows five stages:
+
+1. **Ingestion** — `document_loader.py` reads every `.txt` file from your guidelines folder and reports character counts per file.
+2. **Chunking** — `chunker.py` splits documents into overlapping character windows (default: 1 500 chars, 200-char overlap), preserving paragraph and sentence boundaries where possible.
+3. **Indexing** — `retriever.py` builds a TF-IDF index over all chunks using a from-scratch implementation (no external ML libraries required).
+4. **Scraping** — `scraper.py` fetches the target URL and extracts 20+ SEO signals: title, meta description, Open Graph tags, Twitter Card tags, heading hierarchy, images, links, structured data, HTTPS status, page size, and more.
+5. **Auditing** — The top 20 guideline chunks (by TF-IDF score against the scraped page text) are sent to Claude together with the scraped data. Claude returns a severity-rated report.
+
+Documents are loaded and indexed once per session. You can audit as many URLs as you want before quitting.
+
+## Key features
+
+<CardGroup cols={2}>
+  <Card title="Document-grounded findings" icon="shield-check" href="/reference/auditor">
+    Claude cites the exact guideline filename for every issue it raises. No finding is invented.
+  </Card>
+  <Card title="TF-IDF retrieval" icon="database" href="/reference/data-processing">
+    A dependency-free TF-IDF index built from scratch selects the guideline chunks most relevant to each page being audited.
+  </Card>
+  <Card title="20+ SEO signals scraped" icon="spider" href="/reference/scraper">
+    Titles, meta tags, Open Graph, Twitter Card, headings, images, links, structured data, HTTPS, page size, and language attribute.
+  </Card>
+  <Card title="Severity-rated reports" icon="chart-bar" href="/usage/reports">
+    Issues are sorted into Critical, Moderate, and Minor categories, plus a Passed section and a 2–3 sentence summary.
+  </Card>
+  <Card title="Multi-URL sessions" icon="rotate" href="/quickstart">
+    Audit as many URLs as you want in one session. The index is built once and reused for every subsequent request.
+  </Card>
+  <Card title="Optional report saving" icon="floppy-disk" href="/usage/reports">
+    After each audit you can save the full report to a timestamped file on disk.
+  </Card>
+</CardGroup>
+
+## Tech stack
+
+| Component | Library / version |
+|---|---|
+| AI model | Anthropic Claude (`claude-sonnet-4-20250514`) |
+| HTTP client | `requests >= 2.31.0` |
+| HTML parser | `beautifulsoup4 >= 4.12.0` + `lxml >= 5.0.0` |
+| Environment variables | `python-dotenv >= 1.0.0` |
+| TF-IDF retrieval | Built from scratch — no external ML dependency |
+
+The TF-IDF implementation in `data_processing/retriever.py` uses only Python's standard library (`re`, `math`, `collections.Counter`). There is no dependency on scikit-learn or any other ML framework.
+
+## License
+
+GenAI SEO Optimizer is released under the [Apache 2.0 License](https://github.com/akshatbh00/GenAI-SEO-Optimizer/blob/main/LICENSE).

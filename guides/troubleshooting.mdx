@@ -1,0 +1,185 @@
+---
+title: "Troubleshoot common errors in the SEO Optimizer CLI"
+description: "Fix common errors: missing API key, failed URL scraping, empty document folder, and Claude API timeouts. Includes exact error messages and solutions."
+---
+
+Most errors in the SEO Optimizer fall into one of three categories: missing configuration (API key or guideline folder), network issues when scraping a URL, or Claude API failures caused by invalid credentials or oversized context. The sections below list every known error message with its source location and the steps to resolve it.
+
+<AccordionGroup>
+
+  <Accordion title="ANTHROPIC_API_KEY not found">
+
+    **Error output** (`website_auditor.py` lines 38–40):
+
+    ```text
+    [ERROR] ANTHROPIC_API_KEY not found.
+      Open .env and add:  ANTHROPIC_API_KEY=sk-ant-...
+    ```
+
+    The process calls `load_dotenv()` at startup and then reads `ANTHROPIC_API_KEY` from the environment. If the variable is absent, the process exits immediately before attempting any network requests.
+
+    **Fix:**
+
+    1. Create a `.env` file in the same directory as `website_auditor.py` if it does not already exist.
+    2. Add your Anthropic API key on its own line:
+
+       ```bash .env
+       ANTHROPIC_API_KEY=sk-ant-your-key-here
+       ```
+
+    3. Confirm that `python-dotenv` is installed:
+
+       ```bash
+       pip install python-dotenv
+       ```
+
+    4. Restart the process. The key is read once at startup via `load_dotenv()`.
+
+    <Warning>
+      Never commit your `.env` file to version control. Add it to `.gitignore`.
+    </Warning>
+
+  </Accordion>
+
+  <Accordion title="No .txt files found in guideline folder">
+
+    **Error output** (`data_processing/document_loader.py` line 14):
+
+    ```text
+    [ERROR] No .txt files found in './Korey-Lecture'.
+    ```
+
+    The loader uses `glob.glob(os.path.join(docs_folder, "*.txt"))` to discover guideline files. If no `.txt` files are found in `./Korey-Lecture`, the process exits.
+
+    **Fix:**
+
+    1. Verify the folder exists relative to your working directory:
+
+       ```bash
+       ls ./Korey-Lecture
+       ```
+
+    2. Ensure it contains at least one `.txt` file. Other formats (`.pdf`, `.docx`) are not supported.
+    3. If you are running the script from a different directory than expected, change to the project root first:
+
+       ```bash
+       cd /path/to/website_auditor
+       python website_auditor.py
+       ```
+
+    <Note>
+      The folder name `Korey-Lecture` is hard-coded in `website_auditor.py` line 45. If your folder has a different name, update that line: `docs = load_documents(docs_folder="./your-folder-name")`.
+    </Note>
+
+  </Accordion>
+
+  <Accordion title="Could not scrape URL">
+
+    **Error output** (`src/scraper.py` lines 28–29 and `website_auditor.py` lines 71–72):
+
+    ```text
+    ❌ Could not fetch URL: <RequestException details>
+       Could not scrape that URL. Try another.
+    ```
+
+    The scraper uses `requests.get(url, headers=headers, timeout=15)`. Any `requests.exceptions.RequestException` — including connection errors, DNS failures, and HTTP error status codes — causes the scrape to fail. The process does not exit; it returns to the URL prompt.
+
+    **Common causes and fixes:**
+
+    - **Malformed URL:** Ensure the URL includes the scheme. The scraper prepends `https://` automatically if neither `http://` nor `https://` is present, but a completely malformed string will still fail.
+    - **15-second timeout:** Sites that are slow to respond will time out. There is no retry logic; try again or use a different URL.
+    - **Site blocking bots:** The scraper sends a Chrome `User-Agent` header, but some sites reject automated requests regardless. Try a different page on the same domain, or a different site.
+    - **Network connectivity:** Confirm your machine has outbound internet access and is not behind a proxy that blocks the request.
+
+    ```bash
+    # Test reachability from the command line
+    curl -I https://example.com
+    ```
+
+  </Accordion>
+
+  <Accordion title="All documents failed to load">
+
+    **Error output** (`data_processing/document_loader.py` lines 37–38):
+
+    ```text
+    [ERROR] All documents failed to load.
+    ```
+
+    This error appears when `.txt` files exist in the folder but every file either raised a read exception or was empty after stripping whitespace. The process exits.
+
+    **Fix:**
+
+    1. Check file encoding. The loader opens files with `encoding="utf-8", errors="replace"`, so UTF-8 files should load without issue. Files saved in a non-UTF-8 encoding may produce garbled content that strips to empty. Re-save them as UTF-8:
+
+       ```bash
+       # Convert a file to UTF-8 using iconv
+       iconv -f latin1 -t utf-8 original.txt -o fixed.txt
+       ```
+
+    2. Confirm the files are not empty:
+
+       ```bash
+       wc -c ./Korey-Lecture/*.txt
+       ```
+
+    3. Check file permissions allow the current user to read them:
+
+       ```bash
+       ls -l ./Korey-Lecture/
+       ```
+
+  </Accordion>
+
+  <Accordion title="Empty or skipped document warnings">
+
+    **Warning output** (`data_processing/document_loader.py` line 28):
+
+    ```text
+    ⚠️  Skipped (empty): {filename}
+    ```
+
+    This is a warning, not a fatal error. The loader skips any `.txt` file whose content is empty after calling `.strip()`. The process continues with the remaining files.
+
+    **Fix:**
+
+    - Open the flagged file and confirm it has content.
+    - If the file looks non-empty in a text editor, check for encoding issues: invisible characters or a BOM (byte-order mark) at the start of the file can cause the stripped content to appear empty to Python.
+    - Re-save the file as plain UTF-8 without BOM.
+
+    <Note>
+      If all files are skipped, the process will then hit the `[ERROR] All documents failed to load.` exit condition described above.
+    </Note>
+
+  </Accordion>
+
+  <Accordion title="Claude API errors">
+
+    The auditor calls the Anthropic API via `client.messages.create(...)` in `src/auditor.py` line 83. Anthropic client exceptions propagate directly and are not caught by the auditor loop.
+
+    **Common errors:**
+
+    | Exception | Cause | Fix |
+    |-----------|-------|-----|
+    | `AuthenticationError` | Invalid or revoked API key | Verify your `ANTHROPIC_API_KEY` in `.env` matches an active key in the Anthropic console |
+    | `RateLimitError` | Too many requests or token quota exceeded | Wait and retry, or check your usage limits in the Anthropic console |
+    | Context too long | `top_k` is too high, sending more tokens than the model allows | Reduce `top_k` in `website_auditor.py` line 77 (see [Tune retrieval and chunking](/guides/tuning)) |
+
+    The model used is `claude-sonnet-4-20250514` with `max_tokens=4096` for output (`src/auditor.py` line 84–85). The output limit does not affect how much input you can send, but very large inputs (from high `top_k` values) can exceed the model's context window.
+
+    <Warning>
+      If you see a context-length error, reduce `top_k` first. The retriever prints `📎 N chunks retrieved (~X tokens sent to Claude)` — use that to estimate your input token count before adjusting.
+    </Warning>
+
+  </Accordion>
+
+</AccordionGroup>
+
+## Getting better audit results
+
+The quality of audit output depends heavily on how your guideline documents are written and how retrieval parameters are configured.
+
+- **Write guidelines as explicit, testable rules.** Vague statements like "titles should be good" do not give Claude enough information to evaluate a specific website. Prefer statements like "The `<title>` tag must be between 50 and 60 characters."
+- **Use descriptive filenames.** The auditor cites the source filename for every finding (e.g., `=== FROM: title-guidelines.txt ===`). Clear filenames make audit reports easier to act on.
+- **Increase `top_k` if audits miss known guidelines.** If you know a rule exists in your documents but it never appears in audit output, the relevant chunk may be ranking below the cutoff. Raise `top_k` from 20 to 25 or 30.
+- **Decrease `chunk_size` for specific short rules.** If your guidelines consist of many short, discrete rules (one rule per paragraph), a `chunk_size` of 800–1000 may produce better retrieval precision than the default 1500. Smaller chunks mean each chunk contains fewer mixed topics, which improves TF-IDF relevance scoring.

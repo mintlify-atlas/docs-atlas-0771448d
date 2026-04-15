@@ -1,0 +1,135 @@
+---
+title: "Configure API key, folder, and pipeline parameters"
+description: "Set your Anthropic API key, choose your guideline documents folder, and adjust chunk size and retrieval parameters to fit your use case."
+---
+
+GenAI SEO Optimizer is configured through two mechanisms: a `.env` file for secrets, and direct edits to `website_auditor.py` for the three pipeline parameters (guidelines folder, chunk size, and retrieval depth). No configuration file format is required — the defaults work out of the box for most use cases.
+
+## Environment variable
+
+<ParamField path="query.ANTHROPIC_API_KEY" type="string" required>
+  Your Anthropic API key. Required to call the Claude API. Loaded automatically from a `.env` file in the working directory at startup via `python-dotenv`.
+</ParamField>
+
+Create a `.env` file in the `website_auditor/` directory:
+
+```bash .env
+ANTHROPIC_API_KEY=sk-ant-your-key-here
+```
+
+Generate a key at [console.anthropic.com](https://console.anthropic.com/). The key must have access to the `claude-sonnet-4-20250514` model.
+
+If the key is missing or the `.env` file does not exist, the tool exits immediately with:
+
+```text
+[ERROR] ANTHROPIC_API_KEY not found.
+  Open .env and add:  ANTHROPIC_API_KEY=sk-ant-...
+```
+
+This check is performed in `website_auditor.py` at lines 36–40:
+
+```python website_auditor.py
+api_key = os.environ.get("ANTHROPIC_API_KEY")
+if not api_key:
+    print("\n[ERROR] ANTHROPIC_API_KEY not found.")
+    print("  Open .env and add:  ANTHROPIC_API_KEY=sk-ant-...")
+    sys.exit(1)
+```
+
+<Warning>
+  Never commit your `.env` file to version control. The repository's `.gitignore` already excludes it.
+</Warning>
+
+## Pipeline parameters
+
+The three pipeline parameters are set as arguments in `website_auditor.py`. To change a value, open the file and edit the relevant line.
+
+### Guidelines folder
+
+<ParamField path="query.docs_folder" type="string" default="./Korey-Lecture">
+  Path to the folder containing your `.txt` guideline files. Resolved relative to the working directory when you run `python website_auditor.py`. The loader scans for all `*.txt` files in this directory (non-recursive). The tool exits if the folder contains no `.txt` files.
+</ParamField>
+
+Default in `website_auditor.py`:
+
+```python website_auditor.py
+docs = load_documents(docs_folder="./Korey-Lecture")
+```
+
+To point to a different folder, change the `docs_folder` argument:
+
+```python website_auditor.py
+docs = load_documents(docs_folder="./my-seo-guidelines")
+```
+
+### Chunk size
+
+<ParamField path="query.chunk_size" type="integer" default="1500">
+  Maximum number of characters per chunk. Larger values keep more context together but send more text per retrieved chunk to Claude. Smaller values increase granularity and can improve retrieval precision for long documents.
+</ParamField>
+
+### Overlap
+
+<ParamField path="query.overlap" type="integer" default="200">
+  Number of characters that adjacent chunks share. Overlap prevents important information from being lost at chunk boundaries. Set to `0` to disable.
+</ParamField>
+
+Default call in `website_auditor.py`:
+
+```python website_auditor.py
+chunks = chunk_documents(docs)
+```
+
+The `chunk_documents` function signature with explicit defaults:
+
+```python data_processing/chunker.py
+def chunk_documents(documents: list[dict], chunk_size: int = 1500, overlap: int = 200) -> list[dict]:
+```
+
+To override defaults, pass the values explicitly:
+
+```python website_auditor.py
+chunks = chunk_documents(docs, chunk_size=1000, overlap=100)
+```
+
+<Tip>
+  If your guideline documents are short and self-contained (one rule per paragraph), a smaller `chunk_size` such as `800`–`1000` often produces more targeted retrieval results.
+</Tip>
+
+### Retrieval depth (top_k)
+
+<ParamField path="query.top_k" type="integer" default="20">
+  Number of guideline chunks retrieved per audit. The TF-IDF retriever scores all chunks against the scraped page text and returns the top `top_k` by score. These chunks form the entire knowledge context sent to Claude — no other guideline content is included. Higher values increase coverage but also increase the token count sent to the API on each request.
+</ParamField>
+
+Default call in `website_auditor.py`:
+
+```python website_auditor.py
+relevant_chunks = retriever.get_relevant_chunks(website_str, top_k=20)
+```
+
+The retriever logs exactly how many tokens it sends:
+
+```text
+📎 20 chunks retrieved (~3,200 tokens sent to Claude)
+```
+
+To change the retrieval depth:
+
+```python website_auditor.py
+relevant_chunks = retriever.get_relevant_chunks(website_str, top_k=10)
+```
+
+<Note>
+  Reducing `top_k` lowers cost per audit. Raising it increases the chance that all relevant guidelines are included, which is useful when your documents are broad or when auditing sites with many different page elements.
+</Note>
+
+## Summary of all parameters
+
+| Parameter | Where to set | Default | Effect |
+|---|---|---|---|
+| `ANTHROPIC_API_KEY` | `.env` file | — | Authenticates Claude API calls |
+| `docs_folder` | `website_auditor.py` line 45 | `./Korey-Lecture` | Path to your `.txt` guideline files |
+| `chunk_size` | `website_auditor.py` line 48 | `1500` | Max characters per chunk |
+| `overlap` | `website_auditor.py` line 48 | `200` | Shared characters between adjacent chunks |
+| `top_k` | `website_auditor.py` line 77 | `20` | Guideline chunks retrieved per audit |

@@ -1,0 +1,210 @@
+---
+title: "Data processing: ingestion, chunking, and TF-IDF indexing"
+description: "Reference for document_loader.py, chunker.py, and retriever.py — the three modules that load, split, and index your SEO guideline documents for retrieval."
+---
+
+The data processing pipeline converts a folder of plain-text SEO guideline documents into a searchable TF-IDF index. The three modules run in sequence: `document_loader.py` reads `.txt` files from disk, `chunker.py` splits each document into overlapping character-level chunks, and `retriever.py` builds an in-memory TF-IDF index and responds to queries with the most relevant chunks. Those chunks are then passed to the auditor as grounding context for Claude.
+
+---
+
+## `document_loader.py` — ingestion
+
+### `load_documents(docs_folder: str) -> list[dict]`
+
+```python
+def load_documents(docs_folder: str) -> list[dict]:
+```
+
+Scans `docs_folder` for `*.txt` files (sorted alphabetically), reads each with UTF-8 encoding (`errors="replace"` for undecodable bytes), strips leading and trailing whitespace, and returns a list of document dicts. Files that resolve to an empty string after stripping are skipped with a warning. The function calls `sys.exit(1)` if no `.txt` files exist in the folder, or if every file fails to load.
+
+```python
+txt_files = sorted(glob.glob(os.path.join(docs_folder, "*.txt")))
+...
+documents.append({"filename": filename, "content": content})
+```
+
+<ParamField path="docs_folder" type="str" required>
+  Path to the directory containing `.txt` guideline files. Relative and absolute paths are both accepted.
+</ParamField>
+
+<ResponseField name="filename" type="string" required>
+  The basename of the source file (e.g., `"on-page-seo.txt"`).
+</ResponseField>
+
+<ResponseField name="content" type="string" required>
+  Full UTF-8 text of the file, stripped of leading and trailing whitespace.
+</ResponseField>
+
+<Warning>
+`load_documents()` calls `sys.exit(1)` immediately if the folder contains no `.txt` files or if every file fails to load. Ensure the path is correct before calling this function.
+</Warning>
+
+---
+
+## `chunker.py` — splitting
+
+### `chunk_documents(documents, chunk_size=1500, overlap=200) -> list[dict]`
+
+```python
+def chunk_documents(
+    documents: list[dict],
+    chunk_size: int = 1500,
+    overlap: int = 200,
+) -> list[dict]:
+```
+
+Iterates over the list produced by `load_documents()` and splits each document's `"content"` string into overlapping character-level chunks using `_split_text()`.
+
+<ParamField path="documents" type="list[dict]" required>
+  List of document dicts as returned by `load_documents()`. Each dict must contain `"filename"` and `"content"` keys.
+</ParamField>
+
+<ParamField path="chunk_size" type="number" default="1500">
+  Maximum character length of each chunk before overlap is applied.
+</ParamField>
+
+<ParamField path="overlap" type="number" default="200">
+  Number of characters from the end of the previous chunk to include at the start of the next chunk, preserving cross-boundary context.
+</ParamField>
+
+<ResponseField name="chunk_id" type="string" required>
+  Unique identifier in the form `"{filename}::chunk_{index}"` (e.g., `"on-page-seo.txt::chunk_3"`).
+</ResponseField>
+
+<ResponseField name="filename" type="string" required>
+  Source filename, propagated from the input document dict.
+</ResponseField>
+
+<ResponseField name="chunk_index" type="number" required>
+  Zero-based position of this chunk within the source document.
+</ResponseField>
+
+<ResponseField name="text" type="string" required>
+  The chunk text, stripped of leading and trailing whitespace.
+</ResponseField>
+
+### Split priority
+
+The internal `_find_split_point()` helper tries four strategies in order, each requiring the candidate split position to fall in the second half of the current window (`idx > len(window) // 2`):
+
+```python
+def _find_split_point(text: str, start: int, end: int) -> int:
+    window = text[start:end]
+    idx = window.rfind("\n\n")          # 1. paragraph break
+    if idx > len(window) // 2:
+        return start + idx + 2
+    for punct in (". ", ".\n", "! ", "? "):
+        idx = window.rfind(punct)       # 2. sentence boundary
+        if idx > len(window) // 2:
+            return start + idx + len(punct)
+    idx = window.rfind(" ")             # 3. word boundary
+    if idx > 0:
+        return start + idx + 1
+    return end                          # 4. hard cut at chunk_size
+```
+
+| Priority | Condition                          |
+|----------|------------------------------------|
+| 1        | Paragraph break (`\n\n`)           |
+| 2        | Sentence-ending punctuation        |
+| 3        | Word boundary (last space)         |
+| 4        | Hard cut at `chunk_size` characters |
+
+<Tip>
+The default `chunk_size=1500` with `overlap=200` keeps individual chunks well within a few hundred tokens while providing enough context overlap that sentences split across boundaries remain understandable to the retriever and to Claude.
+</Tip>
+
+---
+
+## `retriever.py` — indexing and retrieval
+
+### `Retriever(chunks: list[dict])`
+
+```python
+class Retriever:
+    def __init__(self, chunks: list[dict]):
+        self.chunks = chunks
+        self._build_index()
+```
+
+Accepts the full list of chunk dicts produced by `chunk_documents()` and immediately builds a TF-IDF index in `_build_index()`.
+
+<ParamField path="chunks" type="list[dict]" required>
+  All chunk dicts as produced by `chunk_documents()`. The index is built over all chunks at construction time; chunks cannot be added incrementally.
+</ParamField>
+
+### `get_relevant_chunks(query: str, top_k: int = 20) -> list[dict]`
+
+```python
+def get_relevant_chunks(self, query: str, top_k: int = 20) -> list[dict]:
+```
+
+Tokenises `query`, scores every chunk in the index, sorts by descending score, selects the top `top_k` chunk indices, re-sorts those indices in their original document order (ascending), and returns the corresponding chunk dicts.
+
+<ParamField path="query" type="str" required>
+  The query string used to retrieve relevant guideline chunks. In normal usage this is the formatted website data string, so that the retriever surfaces guideline sections most relevant to the site being audited.
+</ParamField>
+
+<ParamField path="top_k" type="number" default="20">
+  Maximum number of chunks to return. Returned chunks are sorted by original index order, not by score, to preserve document flow when they are passed to Claude.
+</ParamField>
+
+### TF-IDF implementation
+
+**Index construction** (`_build_index`):
+
+```python
+def _build_index(self):
+    N = len(self.chunks)
+    self.tf_scores = []
+    doc_freq: Counter = Counter()
+    for chunk in self.chunks:
+        tokens = self._tokenize(chunk["text"])
+        counts = Counter(tokens)
+        total = len(tokens) or 1
+        self.tf_scores.append({t: c / total for t, c in counts.items()})
+        for term in counts:
+            doc_freq[term] += 1
+    self.idf = {
+        term: math.log((N + 1) / (df + 1)) + 1
+        for term, df in doc_freq.items()
+    }
+```
+
+The IDF formula is the smoothed variant: `log((N + 1) / (df + 1)) + 1`, where `N` is the total number of chunks and `df` is the number of chunks containing the term. Adding 1 inside the logarithm prevents division-by-zero and ensures terms that appear in every chunk still receive a small positive IDF.
+
+**Scoring** (`_score`):
+
+```python
+def _score(self, query_counter: Counter, chunk_index: int) -> float:
+    tf = self.tf_scores[chunk_index]
+    total = sum(query_counter.values()) or 1
+    return sum(
+        (c / total) * tf[t] * (self.idf[t] ** 2)
+        for t, c in query_counter.items()
+        if t in tf and t in self.idf
+    )
+```
+
+The score for each query term is `query_tf × chunk_tf × idf²`. Squaring the IDF amplifies the contribution of rare, domain-specific terms — which tend to be the most discriminating SEO signals — relative to common terms.
+
+**Tokeniser** (`_tokenize`):
+
+```python
+@staticmethod
+def _tokenize(text: str) -> list[str]:
+    stopwords = {
+        "the","a","an","and","or","but","in","on","at","to","for","of",
+        "with","is","are","was","be","it","this","that","as","by","from",
+        "not","have","has","had","will","can","if","you","your","we",
+        "our","they","their","its","also","all",
+    }
+    return [t for t in re.findall(r"[a-z0-9]+", text.lower())
+            if t not in stopwords and len(t) > 1]
+```
+
+Tokens are lowercased alphanumeric strings of length ≥ 2, with a fixed stopword list removed. No stemming or lemmatisation is applied.
+
+<Note>
+Because the query used in normal operation is the full formatted website data string (hundreds of tokens), `get_relevant_chunks()` effectively performs a keyword-overlap search between the scraped page signals and the guideline document corpus. The `idf²` weighting ensures that guideline sections mentioning unusual technical terms (such as `canonical`, `schema`, or `viewport`) are ranked highly when those terms appear in the website data.
+</Note>

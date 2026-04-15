@@ -1,0 +1,96 @@
+---
+title: "Save and access timestamped SEO audit report files"
+description: "Save SEO audit results as timestamped .txt files in the reports/ folder. Understand the report filename format and how to locate past audits."
+---
+
+After each audit, the tool offers to save the report to disk. Saving is optional — you can review the output in the terminal and skip saving if you don't need a permanent record. When you do save, the report is written as a plain-text file with a timestamped name that encodes both the audited URL and the exact time of the audit.
+
+## The save prompt
+
+At the end of every audit, before returning to the URL prompt, the tool asks:
+
+```text
+💾 Save report to file? (y/n):
+```
+
+Enter `y` to save, or `n` to skip and continue to the next URL.
+
+<Note>
+  The `reports/` directory is created automatically the first time you save a report. No manual setup is required.
+</Note>
+
+## Where reports are saved
+
+Reports are saved to the `reports/` folder inside `website_auditor/`:
+
+```text
+website_auditor/
+└── reports/
+    ├── audit_example_com_20240115_143022.txt
+    ├── audit_docs_example_com_about_20240115_150312.txt
+    └── ...
+```
+
+The directory is created with `os.makedirs(REPORTS_DIR, exist_ok=True)` (see `src/report_writer.py`, line 12), so it is safe to run the auditor even if `reports/` does not yet exist.
+
+## Filename format
+
+Every report filename follows the pattern:
+
+```text
+audit_{safe_url}_{timestamp}.txt
+```
+
+The two components are derived as follows (from `src/report_writer.py`, lines 14–22):
+
+| Component | Derivation | Example |
+|---|---|---|
+| `safe_url` | Strip `https://` and `http://`, replace `/` and `.` with `_`, truncate to 40 chars | `example_com` |
+| `timestamp` | `YYYY-MMDD_HHMMSS` from `datetime.now()` | `20240115_143022` |
+
+A full example filename:
+
+```text
+audit_example_com_20240115_143022.txt
+```
+
+## Report file structure
+
+Each saved file begins with a header that records the audited URL and generation time, followed immediately by the full Claude report:
+
+<CodeGroup>
+
+```text report header format
+WEBSITE SEO AUDIT REPORT
+URL:       https://example.com
+Generated: 2024-01-15 14:30:22
+============================================================
+
+[full Claude audit report follows]
+```
+
+</CodeGroup>
+
+The header is written by `report_writer.py` (`src/report_writer.py`, lines 25–30):
+
+```python
+header = (
+    f"WEBSITE SEO AUDIT REPORT\n"
+    f"URL:       {url}\n"
+    f"Generated: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n"
+    f"{'=' * 60}\n\n"
+)
+```
+
+## Reading reports
+
+Reports are plain UTF-8 text files. Open them in any text editor, terminal pager, or pipe them into other tools:
+
+```bash
+cat reports/audit_example_com_20240115_143022.txt
+less reports/audit_example_com_20240115_143022.txt
+```
+
+<Tip>
+  If you audit the same site over multiple sessions, the timestamp in each filename lets you compare results chronologically. For larger projects, you can manually move reports into subfolders (for example, by client or domain) — the auditor always writes new reports to the top-level `reports/` directory regardless of what is already there.
+</Tip>

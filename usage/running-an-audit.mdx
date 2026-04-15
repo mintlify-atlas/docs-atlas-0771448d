@@ -1,0 +1,187 @@
+---
+title: "Run a website SEO audit from the interactive prompt"
+description: "Enter a URL in the interactive prompt, review Critical, Moderate, and Minor issues with guideline citations, and save timestamped reports to disk."
+---
+
+The auditor runs as an interactive loop: you enter a URL, Claude compares the scraped page against your guideline documents, and a structured report is printed to your terminal. Documents are loaded once at startup, so you can audit as many URLs as you want in a single session without any reloading cost.
+
+## Starting the tool
+
+<Steps>
+  <Step title="Run the entry point">
+    Start the auditor from the `website_auditor/` directory:
+
+    ```bash
+    python website_auditor.py
+    ```
+
+    On startup the tool runs three one-time preparation steps before accepting any URLs.
+  </Step>
+
+  <Step title="Ingestion, chunking, and indexing">
+    The terminal prints progress for each preparation step:
+
+    ```text
+    ============================================================
+       WEBSITE SEO AUDITOR  —  Powered by Claude API
+    ============================================================
+
+    📂 [INGESTION] Loading 85 file(s) from './Korey-Lecture' ...
+    ✂️  [CHUNKING] chunk_size=1500 chars  |  overlap=200 chars
+    🔍 [RETRIEVAL] TF-IDF index built over 312 chunks
+
+    ✅ Ready — docs loaded, chunked, indexed.
+       You can now audit multiple URLs without reloading.
+    ```
+
+    The three steps are:
+
+    1. **Ingestion** — all `.txt` files in `Korey-Lecture/` are read into memory
+    2. **Chunking** — each document is split into 1 500-character chunks with 200-character overlap
+    3. **Indexing** — a TF-IDF index is built over all chunks for fast per-audit retrieval
+  </Step>
+</Steps>
+
+## Entering a URL
+
+Once the tool is ready, a prompt appears on each iteration of the audit loop:
+
+```text
+------------------------------------------------------------
+🔗 Enter website URL to audit (or 'quit' to exit):
+```
+
+You can enter a URL with or without a scheme. If no scheme is present, `https://` is prepended automatically (see `src/scraper.py`, line 11–12):
+
+```python
+if not url.startswith(("http://", "https://")):
+    url = "https://" + url
+```
+
+So entering `example.com` is equivalent to `https://example.com`.
+
+## What happens during an audit
+
+<Steps>
+  <Step title="Scraping">
+    The scraper fetches the page and extracts all SEO signals. You'll see:
+
+    ```text
+    🌐 [SCRAPER] Fetching: https://example.com
+       ✅ Done  (48.3 KB)
+    ```
+
+    If the URL cannot be reached, the error is printed and you are returned to the prompt without stopping the session:
+
+    ```text
+       ❌ Could not fetch URL: ...
+       Could not scrape that URL. Try another.
+    ```
+  </Step>
+
+  <Step title="Chunk retrieval">
+    After scraping, the retriever scores all indexed chunks against the scraped page content using TF-IDF and selects the 20 most relevant chunks. This keeps the Claude prompt focused on guidelines that actually apply to the site being audited.
+
+    ```text
+       📎 20 chunks retrieved (~3,200 tokens sent to Claude)
+    ```
+  </Step>
+
+  <Step title="Claude analysis">
+    The relevant chunks and the scraped data are sent to `claude-sonnet-4-20250514`:
+
+    ```text
+    🤖 [AUDITOR] Sending to Claude API ...
+    ```
+
+    Claude is instructed to cite the source document filename for every finding and to base all judgements exclusively on the provided guideline excerpts.
+  </Step>
+</Steps>
+
+## Report structure
+
+After Claude responds, the full audit report is printed to the terminal. The report always follows this fixed structure, defined in the system prompt (`src/auditor.py`, lines 50–71):
+
+```text
+════════════════════════════════════════════
+WEBSITE AUDIT REPORT
+════════════════════════════════════════════
+
+🔴 CRITICAL ISSUES  (key ranking guidelines violated — fix immediately)
+────────────────────────────────────────────
+1. [Issue Title]
+   • Problem:   [what is wrong on the website]
+   • Guideline: [filename — what it requires]
+   • Fix:       [exactly what to change]
+
+🟡 MODERATE ISSUES  (hurts ranking but not catastrophic)
+────────────────────────────────────────────
+[same format]
+
+🟢 MINOR ISSUES  (small improvements recommended)
+────────────────────────────────────────────
+[same format]
+
+✅ PASSED  (guidelines the website already meets)
+────────────────────────────────────────────
+- [item]: [brief note]
+
+📋 SUMMARY
+────────────────────────────────────────────
+[2–3 sentences. Overall ranking health based strictly on the documents.]
+```
+
+| Section | Meaning |
+|---|---|
+| 🔴 CRITICAL ISSUES | Key ranking guidelines violated — fix immediately |
+| 🟡 MODERATE ISSUES | Hurts ranking but not catastrophic |
+| 🟢 MINOR ISSUES | Small improvements recommended |
+| ✅ PASSED | Guidelines the website already meets |
+| 📋 SUMMARY | 2–3 sentence overall assessment |
+
+### Example report snippet
+
+The following is an example of what a real audit output looks like:
+
+```text
+🔴 CRITICAL ISSUES
+1. Missing Meta Description
+   • Problem:   No meta description tag found
+   • Guideline: lecture-4.txt — every page must have a meta description
+   • Fix:       Add a <meta name="description"> tag with 150–160 chars
+
+🟡 MODERATE ISSUES
+...
+
+✅ PASSED
+...
+
+📋 SUMMARY
+...
+```
+
+Every issue includes the source document filename so you know exactly which guideline was violated.
+
+## Saving a report
+
+After each audit you are prompted to save the report:
+
+```text
+💾 Save report to file? (y/n):
+```
+
+Enter `y` to write the report to the `reports/` folder as a timestamped `.txt` file. Enter `n` to continue to the next URL without saving. See [Saving and reading audit reports](/usage/reports) for details on the file format.
+
+## Multi-URL sessions
+
+The audit loop continues until you quit. You can enter as many URLs as you like — documents are not reloaded between audits, so there is no startup cost after the first one.
+
+## Quitting
+
+Type `quit`, `exit`, or `q` at the URL prompt to end the session:
+
+```text
+🔗 Enter website URL to audit (or 'quit' to exit): quit
+
+👋 Goodbye!
+```

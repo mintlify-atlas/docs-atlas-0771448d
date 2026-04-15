@@ -1,0 +1,106 @@
+---
+title: "SEO signal reference: all 31 fields scraped per audit"
+description: "Complete reference for the 31 SEO signal fields scraped per audit: meta tags, Open Graph, Twitter Card, headings, images, links, schema blocks, and body text."
+---
+
+Every time you audit a URL, `scrape_website()` in `src/scraper.py` fetches the page and builds a structured dict of 31 SEO signal fields. These signals cover the full range of on-page factors that SEO guideline documents typically reference: document metadata, social sharing tags, heading hierarchy, image accessibility, link profile, and structured data. The dict is then converted to a labelled text block by `format_scraped_data()` and sent to Claude alongside the relevant guideline chunks.
+
+## Signal reference
+
+The table below lists every field in the dict returned by `scrape_website()` (lines 90–123 of `src/scraper.py`).
+
+| Signal | Field name | Description |
+|---|---|---|
+| URL | `url` | The normalized URL (with `https://` prepended if missing) |
+| HTTPS | `is_https` | Whether the connection uses HTTPS |
+| Page size | `page_size_kb` | HTML size in KB, computed from `len(html.encode("utf-8")) / 1024` |
+| HTML lang | `lang` | `<html lang="">` attribute value |
+| Title | `title` | `<title>` text |
+| Title length | `title_length` | Character count of the title |
+| Meta description | `meta_description` | `<meta name="description">` content attribute |
+| Meta description length | `meta_description_length` | Character count (0 if not found) |
+| Meta keywords | `meta_keywords` | `<meta name="keywords">` content attribute |
+| Robots meta | `robots_meta` | `<meta name="robots">` directive |
+| Viewport meta | `viewport_meta` | `<meta name="viewport">` content attribute |
+| Canonical URL | `canonical_url` | `<link rel="canonical">` href attribute |
+| OG Title | `og_title` | `<meta property="og:title">` content |
+| OG Description | `og_description` | `<meta property="og:description">` content |
+| OG Image | `og_image` | `<meta property="og:image">` content |
+| OG Type | `og_type` | `<meta property="og:type">` content |
+| OG URL | `og_url` | `<meta property="og:url">` content |
+| Twitter Card | `twitter_card` | `<meta name="twitter:card">` content |
+| Twitter Title | `twitter_title` | `<meta name="twitter:title">` content |
+| H1 tags | `h1_tags` | All H1 heading texts as a list |
+| H2 tags | `h2_tags` | First 15 H2 heading texts |
+| H3 tags | `h3_tags` | First 15 H3 heading texts |
+| H4 tags | `h4_tags` | First 10 H4 heading texts |
+| Total images | `total_images` | Count of all `<img>` tags |
+| Images missing alt | `images_missing_alt_count` | Count of `<img>` tags with no `alt` text |
+| Missing alt sample | `images_missing_alt_sample` | First 10 `src` URLs of images missing alt text |
+| Internal links | `internal_links_count` | Count of unique same-domain links |
+| External links | `external_links_count` | Count of unique off-domain links |
+| Empty anchors | `empty_anchor_count` | Count of `<a>` tags with `href="#"` or an empty href |
+| Schema.org | `schema_count` | Count of `<script type="application/ld+json">` blocks |
+| Body text sample | `body_text_sample` | First 4 000 chars of visible body text (nav/footer stripped) |
+
+All fields that are not found on the page return the string `"NOT FOUND"` rather than `None`, so the formatted output is always readable.
+
+## How signals are formatted for Claude
+
+`format_scraped_data(data) -> str` converts the signal dict into a plain-text block with eight labeled sections. Claude receives this block verbatim as part of the user message.
+
+```text
+── TECHNICAL ─────────────────────────────────────
+URL:               https://example.com
+HTTPS:             Yes
+Page Size:         42.3 KB
+HTML Lang attr:    en
+
+── TITLE & META ──────────────────────────────────
+Title:             Example Domain
+Title Length:      14 characters
+Meta Description:  NOT FOUND
+Meta Desc Length:  0 characters
+Meta Keywords:     NOT FOUND
+Robots Meta:       NOT FOUND
+Viewport Meta:     width=device-width, initial-scale=1
+Canonical URL:     https://example.com/
+
+── OPEN GRAPH ────────────────────────────────────
+OG Title:          NOT FOUND
+OG Description:    NOT FOUND
+OG Image:          NOT FOUND
+OG Type:           NOT FOUND
+OG URL:            NOT FOUND
+
+── TWITTER CARD ──────────────────────────────────
+Twitter Card:      NOT FOUND
+Twitter Title:     NOT FOUND
+
+── HEADINGS ──────────────────────────────────────
+H1 (1):  ['Example Domain']
+H2 (0): []
+H3 (0): []
+
+── IMAGES ────────────────────────────────────────
+Total Images:              0
+Missing Alt Text:          0
+Missing Alt Sample:        []
+
+── LINKS ─────────────────────────────────────────
+Internal Links:            0
+External Links:            1
+Empty/# Anchors:           0
+
+── STRUCTURED DATA ───────────────────────────────
+Schema.org blocks:         None found
+
+── BODY TEXT SAMPLE (first 4000 chars) ───────────
+Example Domain This domain is for use in illustrative examples...
+```
+
+The section headers — `TECHNICAL`, `TITLE & META`, `OPEN GRAPH`, `TWITTER CARD`, `HEADINGS`, `IMAGES`, `LINKS`, `STRUCTURED DATA`, and `BODY TEXT SAMPLE` — align with the categories that SEO guideline documents commonly address, making it straightforward for Claude to match a data point to a specific guideline rule.
+
+<Note>
+  Before extracting the body text sample, the scraper removes `<script>`, `<style>`, `<nav>`, `<footer>`, `<header>`, and `<aside>` tags using BeautifulSoup's `decompose()`. The remaining visible text is collapsed to a single space-separated string and truncated to the first 4 000 characters.
+</Note>

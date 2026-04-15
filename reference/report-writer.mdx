@@ -1,0 +1,111 @@
+---
+title: "report_writer.py — save timestamped audit reports to disk"
+description: "save_report() writes SEO audit results to timestamped .txt files in reports/, creating the directory automatically if it does not exist."
+---
+
+The report writer module handles persistence. After `analyze_with_claude()` returns the audit text, `save_report()` prepends a structured file header, constructs a timestamped filename derived from the audited URL, and writes the complete report to the `./reports/` directory. The directory is created automatically on first use, so no manual setup is required.
+
+## `save_report(url: str, report_text: str) -> str`
+
+```python
+def save_report(url: str, report_text: str) -> str:
+```
+
+Persists the audit report to disk and returns the path to the written file.
+
+### Parameters
+
+<ParamField path="url" type="str" required>
+  The URL that was audited. Used verbatim in the file header and to derive the filename-safe slug. `https://` and `http://` prefixes are stripped, then `/` and `.` characters are replaced with `_`, and the result is truncated to 40 characters.
+</ParamField>
+
+<ParamField path="report_text" type="str" required>
+  The raw audit string returned by `analyze_with_claude()`. Written to file after the header block, with no modification.
+</ParamField>
+
+### Return value
+
+<ResponseField name="filepath" type="string" required>
+  The path to the written file, relative to the working directory (e.g., `"./reports/audit_example_com_20260415_143022.txt"`).
+</ResponseField>
+
+---
+
+## Filename format
+
+```python
+timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+safe_url = (
+    url.replace("https://", "")
+       .replace("http://",  "")
+       .replace("/", "_")
+       .replace(".", "_")
+       [:40]
+)
+filename = f"audit_{safe_url}_{timestamp}.txt"
+filepath = os.path.join(REPORTS_DIR, filename)
+```
+
+| Component    | Example                     | Notes                                       |
+|--------------|-----------------------------|---------------------------------------------|
+| `audit_`     | `audit_`                    | Fixed prefix                                |
+| `safe_url`   | `example_com_blog_`         | URL slug, max 40 characters                 |
+| `timestamp`  | `20260415_143022`           | `strftime("%Y%m%d_%H%M%S")` at write time   |
+| Extension    | `.txt`                      | Fixed suffix                                |
+
+A full example filename: `audit_example_com_blog_seo-tips_20260415_143022.txt`
+
+<Note>
+The `safe_url` component is truncated **after** all character replacements are applied, not before. URLs longer than ~40 meaningful characters will be silently truncated. Two different URLs that share the same first 40 characters after sanitisation will produce colliding filenames if written within the same second.
+</Note>
+
+---
+
+## File header format
+
+Every report file begins with a four-line header followed by a blank line, then the audit text:
+
+```text
+WEBSITE SEO AUDIT REPORT
+URL:       https://example.com/blog/seo-tips
+Generated: 2026-04-15 14:30:22
+============================================================
+
+[audit report text from analyze_with_claude() follows here]
+```
+
+The separator line is exactly 60 `=` characters:
+
+```python
+header = (
+    f"WEBSITE SEO AUDIT REPORT\n"
+    f"URL:       {url}\n"
+    f"Generated: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n"
+    f"{'=' * 60}\n\n"
+)
+```
+
+The file is written in UTF-8 encoding:
+
+```python
+with open(filepath, "w", encoding="utf-8") as f:
+    f.write(header + report_text)
+```
+
+---
+
+## Directory auto-creation
+
+The reports directory is set as a module-level constant and created with `exist_ok=True` on every call, so it is safe to call `save_report()` before the directory exists:
+
+```python
+REPORTS_DIR = "./reports"
+
+def save_report(url: str, report_text: str) -> str:
+    os.makedirs(REPORTS_DIR, exist_ok=True)
+    ...
+```
+
+<Tip>
+`REPORTS_DIR` is defined at module level. To redirect reports to a different path (such as an absolute path or a configurable output directory), override this constant before calling `save_report()`, or pass the desired directory as an argument by modifying the function signature.
+</Tip>

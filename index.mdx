@@ -1,97 +1,61 @@
 ---
-title: "Introduction"
-description: "Welcome to the new home for your documentation"
+title: "GenAI SEO Optimizer: AI-powered SEO audit CLI tool"
+description: "Audit any website against your own SEO guidelines using Claude. Get structured, document-grounded reports that explain exactly why a site may not be ranking."
 ---
 
-## Setting up
+GenAI SEO Optimizer is a Python CLI tool that scrapes a website and audits it against a set of SEO guideline documents you provide. Powered by Anthropic's Claude API, every finding is grounded exclusively in your documents — no outside SEO advice, no hallucinations.
 
-Get your documentation site up and running in minutes.
-
-<Card
-  title="Start here"
-  icon="rocket"
-  href="/quickstart"
-  horizontal
->
-  Follow our three step quickstart guide.
-</Card>
-
-## Make it yours
-
-Design a docs site that looks great and empowers your users.
-
-<Columns cols={2}>
-  <Card
-    title="Edit locally"
-    icon="pen-to-square"
-    href="/development"
-  >
-    Edit your docs locally and preview them in real time.
+<CardGroup cols={2}>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Install dependencies, add your API key, and run your first SEO audit in minutes.
   </Card>
-  <Card
-    title="Customize your site"
-    icon="palette"
-    href="/essentials/settings"
-  >
-    Customize the design and colors of your site to match your brand.
+  <Card title="How it works" icon="diagram-project" href="/reference/how-it-works">
+    Understand the ingestion, retrieval, and auditing pipeline end to end.
   </Card>
-    <Card
-    title="Set up navigation"
-    icon="map"
-    href="/essentials/navigation"
-  >
-    Organize your docs to help users find what they need and succeed with your product.
+  <Card title="Running an audit" icon="magnifying-glass" href="/usage/running-an-audit">
+    Learn how to audit URLs, interpret severity levels, and save reports.
   </Card>
-  <Card
-    title="API documentation"
-    icon="terminal"
-    href="/api-reference/introduction"
-  >
-    Auto-generate API documentation from OpenAPI specifications.
+  <Card title="Guideline documents" icon="file-lines" href="/usage/guideline-documents">
+    Prepare and organize the .txt files that drive every audit finding.
   </Card>
-</Columns>
+</CardGroup>
 
-## Create beautiful pages
+## How it works
 
-Everything you need to create world-class documentation.
+GenAI SEO Optimizer builds a TF-IDF index over your guideline documents at startup, scrapes each URL you enter for 20+ SEO signals, retrieves the most relevant guideline chunks, and sends everything to Claude for analysis.
 
-<Columns cols={2}>
-  <Card
-    title="Write with MDX"
-    icon="pen-fancy"
-    href="/essentials/markdown"
-  >
-    Use MDX to style your docs pages.
-  </Card>
-  <Card
-    title="Code samples"
-    icon="code"
-    href="/essentials/code"
-  >
-    Add sample code to demonstrate how to use your product.
-  </Card>
-  <Card
-    title="Images"
-    icon="image"
-    href="/essentials/images"
-  >
-    Display images and other media.
-  </Card>
-  <Card
-    title="Reusable snippets"
-    icon="recycle"
-    href="/essentials/reusable-snippets"
-  >
-    Write once and reuse across your docs.
-  </Card>
-</Columns>
+<Steps>
+  <Step title="Add your guideline documents">
+    Place `.txt` files containing your SEO rules inside the `Korey-Lecture/` folder. The tool loads them once at startup.
+  </Step>
+  <Step title="Set your Anthropic API key">
+    Create a `.env` file with `ANTHROPIC_API_KEY=sk-ant-...`. The tool reads this automatically on launch.
+  </Step>
+  <Step title="Run the auditor">
+    Execute `python website_auditor.py`. Enter any URL when prompted — the tool scrapes it and sends the data to Claude.
+  </Step>
+  <Step title="Review your report">
+    Claude returns a structured report with Critical, Moderate, and Minor issues, each citing the exact guideline document that was violated.
+  </Step>
+</Steps>
 
-## Need inspiration?
+## Key features
 
-<Card
-  title="See complete examples"
-  icon="stars"
-  href="https://mintlify.com/customers"
->
-  Browse our showcase of exceptional documentation sites.
-</Card>
+<CardGroup cols={2}>
+  <Card title="Document-grounded findings" icon="shield-check">
+    Claude is strictly instructed to use only your guideline files as its knowledge source — never general SEO advice.
+  </Card>
+  <Card title="TF-IDF retrieval" icon="database">
+    A lightweight, dependency-free TF-IDF index selects the most relevant guideline chunks for each website being audited.
+  </Card>
+  <Card title="20+ SEO signals scraped" icon="spider">
+    Titles, meta tags, Open Graph, Twitter Card, headings, images, links, structured data, HTTPS, and more.
+  </Card>
+  <Card title="Severity-rated reports" icon="chart-bar">
+    Issues are categorized as Critical, Moderate, Minor, or Passed — with the source document cited for every finding.
+  </Card>
+</CardGroup>
+
+<Note>
+  You can audit as many URLs as you want in a single session. Documents are loaded and indexed only once at startup.
+</Note>

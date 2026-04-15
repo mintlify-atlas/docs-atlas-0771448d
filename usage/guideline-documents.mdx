@@ -1,0 +1,127 @@
+---
+title: "Prepare and organize your SEO guideline .txt files"
+description: "Add plain-text .txt files to Korey-Lecture/ to define the SEO rules Claude uses for every audit. Covers format, naming, and writing effective guidelines."
+---
+
+Guideline documents are the core knowledge source for every audit. Claude is strictly instructed to base all findings exclusively on the content of these files — it will not apply general SEO knowledge or outside information. The quality, clarity, and completeness of your guideline documents directly determines the quality of every audit report.
+
+## Supported format
+
+Only plain-text `.txt` files are supported. Files must be UTF-8 encoded. Binary files, PDFs, Word documents, and other formats are not read by the loader.
+
+<Note>
+  If a `.txt` file is present but contains no content after whitespace is stripped, it is skipped automatically with a warning rather than causing an error.
+</Note>
+
+## Where to place documents
+
+Place all guideline files inside the `Korey-Lecture/` folder at the root of `website_auditor/`:
+
+```text
+website_auditor/
+└── Korey-Lecture/
+    ├── lecture-1.txt
+    ├── lecture-2.txt
+    └── ...
+```
+
+The folder path is set by the `docs_folder` parameter passed to `load_documents()` in `website_auditor.py`:
+
+```python
+docs = load_documents(docs_folder="./Korey-Lecture")
+```
+
+You can point it at a different folder by changing this value.
+
+## How documents are processed at startup
+
+When you run `python website_auditor.py`, documents pass through three pipeline stages before any URL is audited.
+
+<Steps>
+  <Step title="Loading">
+    `document_loader.py` reads every `.txt` file in the folder, reports the character count for each, and prints a summary:
+
+    ```text
+    📂 [INGESTION] Loading 85 file(s) from './Korey-Lecture' ...
+       ✅ lecture-1.txt  (4,231 chars)
+       ✅ lecture-2.txt  (3,890 chars)
+       ⚠️  Skipped (empty): notes-draft.txt
+       ...
+       📊 84 docs loaded — 342,150 chars (~85,537 tokens)
+    ```
+
+    Files are loaded in sorted alphabetical order.
+  </Step>
+
+  <Step title="Chunking">
+    Each document is split into overlapping chunks by `chunker.py`. The default settings are 1 500 characters per chunk with 200 characters of overlap:
+
+    ```text
+    ✂️  [CHUNKING] chunk_size=1500 chars  |  overlap=200 chars
+       📄 lecture-1.txt  →  3 chunk(s)
+       📄 lecture-2.txt  →  3 chunk(s)
+       ...
+       📊 Total chunks created: 312
+    ```
+
+    The chunker splits preferentially at paragraph boundaries (`\n\n`), then at sentence-ending punctuation, then at word boundaries. This preserves guideline statements intact where possible.
+  </Step>
+
+  <Step title="Indexing">
+    A TF-IDF index is built over all chunks:
+
+    ```text
+    🔍 [RETRIEVAL] TF-IDF index built over 312 chunks
+    ```
+
+    At audit time, the 20 chunks most relevant to the scraped website are selected and sent to Claude. This keeps the prompt focused and avoids exceeding token limits.
+  </Step>
+</Steps>
+
+## How files are cited in reports
+
+The auditor cites findings by the **source filename**. For example:
+
+```text
+• Guideline: lecture-4.txt — every page must have a meta description
+```
+
+Because filenames appear verbatim in every report, use descriptive names that make citations meaningful.
+
+<Tip>
+  Name files after the topic they cover. `meta-tags.txt`, `heading-structure.txt`, and `structured-data.txt` produce clearer citations than `lecture-12.txt` or `notes.txt`.
+</Tip>
+
+## Writing effective guidelines
+
+Claude follows the guideline text literally. Statements written as clear, unambiguous rules produce the most consistent audit results.
+
+**Effective:**
+```text
+Every page must have a meta description between 150 and 160 characters.
+The H1 tag must appear exactly once per page.
+All images must include a non-empty alt attribute.
+```
+
+**Less effective:**
+```text
+Meta descriptions are important for SEO.
+Think about heading hierarchy.
+Images should generally have alt text.
+```
+
+Additional recommendations:
+
+- **One topic per file** — a file covering only meta tags produces cleaner citations than a file mixing meta tags, headings, and schema together
+- **Be specific about thresholds** — "50–60 characters" is more actionable than "an appropriate length"
+- **State both requirements and consequences** — "The title tag must be 50–60 characters; titles shorter than 30 or longer than 70 characters will be truncated in search results"
+
+## What happens if the folder is empty
+
+If no `.txt` files are found in the configured folder, the tool exits immediately with an error (see `data_processing/document_loader.py`, lines 13–15):
+
+```text
+[ERROR] No .txt files found in './Korey-Lecture'.
+```
+
+The same exit occurs if all files are present but every one is empty. Ensure at least one non-empty `.txt` file is in the folder before running the auditor.

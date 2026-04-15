@@ -1,0 +1,132 @@
+---
+title: "Pipeline: how GenAI SEO Optimizer audits a website"
+description: "The five-stage pipeline: ingestion, chunking, TF-IDF indexing, website scraping, and Claude-powered auditing — all grounded in your own guideline documents."
+---
+
+GenAI SEO Optimizer processes your SEO guidelines once at startup and then audits URLs on demand. The startup sequence runs three stages — ingestion, chunking, and TF-IDF indexing — that transform your `.txt` guideline files into a searchable index. When you enter a URL, two more stages run: the scraper extracts the page's SEO signals, and the retriever selects the most relevant guideline chunks before passing everything to Claude for analysis.
+
+```text
+Startup (once):
+  Korey-Lecture/*.txt  →  load_documents()  →  chunk_documents()  →  Retriever()
+
+Per audit:
+  URL  →  scrape_website()  →  get_relevant_chunks()  →  analyze_with_claude()  →  Report
+```
+
+<Note>
+  Documents are loaded and indexed once per session. You can audit as many URLs as you want without reloading.
+</Note>
+
+## Stage 1 — Document ingestion
+
+`load_documents(docs_folder: str) -> list[dict]` in `data_processing/document_loader.py` is called once at startup. It uses `glob` to collect every `.txt` file from the configured folder (default: `./Korey-Lecture`), sorted alphabetically. For each file it reads the content as UTF-8 (with `errors="replace"` to handle malformed bytes), strips whitespace, and skips the file with a warning if the result is empty.
+
+Each successfully loaded document becomes a dict with two keys:
+
+```python
+{"filename": "seo-fundamentals.txt", "content": "...full text..."}
+```
+
+The function reports the character count for every loaded file and the combined total in estimated tokens (`total_chars // 4`) before returning the list. If no files are found or all files fail to load, the program exits immediately.
+
+## Stage 2 — Chunking
+
+`chunk_documents(documents, chunk_size=1500, overlap=200) -> list[dict]` in `data_processing/chunker.py` splits each document into overlapping text windows so the retrieval stage can surface individual sections rather than entire files.
+
+Each chunk dict has four keys:
+
+```python
+{
+    "chunk_id":    "seo-fundamentals.txt::chunk_3",
+    "filename":    "seo-fundamentals.txt",
+    "chunk_index": 3,
+    "text":        "...stripped text...",
+}
+```
+
+The internal `_find_split_point(text, start, end)` function controls where each window ends. It examines the candidate window `text[start:end]` and looks for a boundary in this priority order:
+
+1. **Paragraph break** (`\n\n`) — preferred if found in the second half of the window
+2. **Sentence end** (`. `, `.\n`, `! `, `? `) — tried in order, accepted if in the second half
+3. **Word boundary** (last space) — fallback to avoid cutting mid-word
+4. **Hard cut at `end`** — last resort if no space exists
+
+The `overlap` parameter causes the next chunk to start `overlap` characters before the previous split point, so context is not lost at boundaries.
+
+<Tip>
+  The default `chunk_size=1500` and `overlap=200` balance retrieval precision against context window usage. See [Configuration](/configuration) to adjust these values.
+</Tip>
+
+## Stage 3 — TF-IDF indexing and retrieval
+
+`Retriever(chunks)` in `data_processing/retriever.py` builds a full TF-IDF index at construction time using only Python's standard library (`re`, `math`, `collections.Counter`). No external ML framework is required.
+
+### Building the index
+
+`_build_index()` iterates over every chunk and computes:
+
+- **TF (term frequency)** for each token in each chunk: `count / total_tokens_in_chunk`
+- **IDF (inverse document frequency)** across all chunks using the smoothed formula:
+
+```python
+idf[term] = math.log((N + 1) / (df + 1)) + 1
+```
+
+where `N` is the total number of chunks and `df` is the number of chunks containing that term. The `+1` smoothing prevents division by zero and ensures terms that appear in every chunk still carry a small positive weight.
+
+### Tokenization
+
+`_tokenize(text)` lowercases the input, extracts all alphanumeric tokens with `re.findall(r"[a-z0-9]+", text.lower())`, then removes:
+
+- Tokens of one character or fewer
+- A built-in stopword list: `the`, `a`, `an`, `and`, `or`, `but`, `in`, `on`, `at`, `to`, `for`, `of`, `with`, `is`, `are`, `was`, `be`, `it`, `this`, `that`, `as`, `by`, `from`, `not`, `have`, `has`, `had`, `will`, `can`, `if`, `you`, `your`, `we`, `our`, `they`, `their`, `its`, `also`, `all`
+
+### Scoring and retrieval
+
+`get_relevant_chunks(query, top_k=20)` tokenizes the formatted website data string as the query, scores every chunk, and returns the top `top_k` chunks in their original document order (not score order, so context reads naturally).
+
+The score for a chunk is:
+
+```python
+score = sum(
+    (query_term_count / total_query_terms) * tf[term] * (idf[term] ** 2)
+    for term in query_terms
+    if term in chunk_tf and term in idf
+)
+```
+
+IDF is squared to amplify the weight of rare, domain-specific terms over common words that survived the stopword filter.
+
+## Stage 4 — Scraping
+
+`scrape_website(url) -> dict | None` in `src/scraper.py` fetches a URL and extracts every SEO signal the auditor needs. If the URL does not begin with `http://` or `https://`, the function prepends `https://` automatically. The request uses a Chrome-like `User-Agent` header and a 15-second timeout. Any `requests.exceptions.RequestException` is caught and the function returns `None`, which causes the main loop to skip the URL with a message.
+
+On success the raw HTML is parsed with `BeautifulSoup(html, "html.parser")` and the function returns a structured dict of 31 SEO signal fields. See [SEO signals scraped per audit](/reference/seo-signals) for the complete field reference.
+
+`format_scraped_data(data) -> str` converts that dict into a labelled text block divided into eight sections — `TECHNICAL`, `TITLE & META`, `OPEN GRAPH`, `TWITTER CARD`, `HEADINGS`, `IMAGES`, `LINKS`, `STRUCTURED DATA`, and `BODY TEXT SAMPLE` — which becomes the website data string sent to Claude.
+
+## Stage 5 — Claude analysis
+
+`analyze_with_claude(client, relevant_chunks, website_data_str) -> str` in `src/auditor.py` builds the final prompt and calls the Claude API.
+
+`_build_doc_context(chunks)` groups the retrieved chunks by source filename and formats each group as:
+
+```text
+=== FROM: seo-fundamentals.txt ===
+...chunk text...
+
+...chunk text...
+```
+
+The system prompt embeds this context and enforces four strict rules:
+
+1. Base every finding only on the provided guideline excerpts.
+2. Do not use general SEO knowledge or outside information.
+3. If something is not in the documents, do not flag it.
+4. Cite the exact document filename for every issue.
+
+The model is `claude-sonnet-4-20250514` with `max_tokens=4096`. The user message supplies the formatted website data and asks Claude to flag every violation. The function returns `response.content[0].text` — the full audit report as a plain string.
+
+<Note>
+  Because the system prompt restricts Claude to the provided guideline excerpts, the quality of the audit depends directly on the completeness of your `.txt` files. Rules not present in the documents will not appear in the report.
+</Note>

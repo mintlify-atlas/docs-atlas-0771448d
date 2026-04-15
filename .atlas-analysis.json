@@ -1,0 +1,80 @@
+{
+  "projectType": "cli-tool",
+  "projectName": "GenAI SEO Optimizer",
+  "projectDescription": "An AI-powered CLI tool that scrapes websites and audits them against custom SEO guideline documents using Claude, producing structured reports of ranking issues grounded strictly in your own guidelines.",
+  "theme": "almond",
+  "primaryColor": "#ce7152",
+  "lightColor": "#764e3f",
+  "darkColor": "#34342c",
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "quickstart",
+              "configuration"
+            ]
+          },
+          {
+            "group": "Usage",
+            "pages": [
+              "usage/running-an-audit",
+              "usage/guideline-documents",
+              "usage/reports"
+            ]
+          },
+          {
+            "group": "Tuning & Troubleshooting",
+            "pages": [
+              "guides/tuning",
+              "guides/troubleshooting"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "Reference",
+        "groups": [
+          {
+            "group": "Architecture",
+            "pages": [
+              "reference/how-it-works",
+              "reference/seo-signals"
+            ]
+          },
+          {
+            "group": "Module Reference",
+            "pages": [
+              "reference/scraper",
+              "reference/auditor",
+              "reference/data-processing",
+              "reference/report-writer"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Document-grounded SEO auditing — Claude is strictly instructed to base findings only on your own guideline documents",
+    "TF-IDF retrieval — builds a local index over guideline chunks to surface the most relevant context for each audit",
+    "Comprehensive web scraping — extracts 20+ SEO signals including title, meta tags, Open Graph, Twitter Card, headings, images, links, and structured data",
+    "Structured severity reports — issues categorized as Critical, Moderate, Minor, and Passed with guideline citations",
+    "Multi-URL session — load documents once at startup and audit any number of URLs without reloading",
+    "Timestamped report saving — optionally persist audit results as .txt files in a reports/ directory"
+  ],
+  "publicApiSurface": [
+    "python website_auditor.py (entry point)",
+    "scrape_website(url: str) -> dict | None",
+    "format_scraped_data(data: dict) -> str",
+    "analyze_with_claude(client, relevant_chunks, website_data_str) -> str",
+    "load_documents(docs_folder: str) -> list[dict]",
+    "chunk_documents(documents, chunk_size=1500, overlap=200) -> list[dict]",
+    "Retriever(chunks) — .get_relevant_chunks(query, top_k=20) -> list[dict]",
+    "save_report(url: str, report_text: str) -> str"
+  ]
+}

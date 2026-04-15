@@ -1,0 +1,116 @@
+---
+title: "Tune chunk size, overlap, and retrieval top_k depth"
+description: "Adjust chunk_size, overlap, and top_k to balance audit quality against Claude API token costs. Includes guidance on token estimation and re-indexing."
+---
+
+The SEO Optimizer exposes three tunable parameters that control how much of your guideline library is sent to Claude for each audit: `top_k` (how many chunks are retrieved), `chunk_size` (how large each chunk is in characters), and `overlap` (how many characters are shared between adjacent chunks). Raising these values gives Claude more context and produces more thorough audits, but increases the number of input tokens per request — raising cost and latency. Lowering them speeds up requests and reduces cost at the risk of missing relevant guidelines.
+
+## Adjusting retrieval depth (`top_k`)
+
+`top_k` controls how many chunks the TF-IDF retriever selects from your indexed guidelines before sending them to Claude. The default is `20`, set in `website_auditor.py` line 77:
+
+```python website_auditor.py
+relevant_chunks = retriever.get_relevant_chunks(website_str, top_k=20)
+```
+
+Increasing `top_k` pulls in more guideline chunks, which means Claude sees a broader slice of your documentation for each audit. The tradeoff is that each additional chunk adds roughly `chunk_size / 4` tokens to the input.
+
+Decreasing `top_k` makes requests faster and cheaper but increases the chance that a relevant guideline chunk ranks outside the top results and is excluded from the audit.
+
+**Practical range:** 15–25 works well for most guideline sets. Use the lower end for small, focused libraries (under 10 documents); use the higher end for large corpora where coverage matters more than speed.
+
+<CodeGroup>
+
+```python Increase coverage (top_k=30)
+# website_auditor.py line 77
+relevant_chunks = retriever.get_relevant_chunks(website_str, top_k=30)
+```
+
+```python Reduce cost (top_k=10)
+# website_auditor.py line 77
+relevant_chunks = retriever.get_relevant_chunks(website_str, top_k=10)
+```
+
+</CodeGroup>
+
+## Changing chunk size
+
+`chunk_size` and `overlap` are passed to `chunk_documents` at startup in `website_auditor.py` line 48:
+
+```python website_auditor.py
+chunks = chunk_documents(docs)
+```
+
+The defaults are defined in `data_processing/chunker.py`:
+
+```python data_processing/chunker.py
+def chunk_documents(documents: list[dict], chunk_size: int = 1500, overlap: int = 200) -> list[dict]:
+```
+
+**`chunk_size`** is the maximum number of characters per chunk. Larger chunks give Claude more surrounding context per chunk, but because the total number of chunks decreases, retrieval has fewer candidates to rank. Smaller chunks produce more precise retrieval matches but each chunk carries less context.
+
+**`overlap`** is the number of characters re-included at the start of the next chunk. This prevents content that falls at a chunk boundary from being split across two chunks with neither having enough context to be useful. The overlap window is subtracted from the next chunk's effective start position (`start = max(start + 1, split_at - overlap)`).
+
+<CodeGroup>
+
+```python Larger chunks for narrative guidelines (chunk_size=2500)
+# website_auditor.py line 48
+chunks = chunk_documents(docs, chunk_size=2500, overlap=300)
+```
+
+```python Smaller chunks for rule-based guidelines (chunk_size=800)
+# website_auditor.py line 48
+chunks = chunk_documents(docs, chunk_size=800, overlap=100)
+```
+
+</CodeGroup>
+
+<Note>
+  `chunk_size` and `overlap` only take effect at startup when the index is built. To apply a change, restart the process.
+</Note>
+
+## Understanding token cost
+
+Each time you run an audit, the retriever prints a line like:
+
+```text
+   📎 20 chunks retrieved (~7,500 tokens sent to Claude)
+```
+
+This estimate comes from `retriever.py` line 24: `total_chars // 4`, which approximates the token count for the retrieved guideline chunks alone. The actual input to Claude also includes the scraped website data, so the true input token count is roughly:
+
+```text
+total input tokens ≈ (retrieved_chars / 4) + (website_scraped_chars / 4)
+```
+
+The `max_tokens=4096` setting in `src/auditor.py` line 85 is the **output** limit — it caps how long Claude's audit report can be, not how much input you can send.
+
+<Tip>
+  Watch the `📎 N chunks retrieved (~X tokens sent to Claude)` line in your terminal. If X exceeds ~6,000 you are approaching Claude's context limits and may want to reduce `top_k`. If an audit feels incomplete, increase `top_k` and watch whether the token count grows proportionally.
+</Tip>
+
+## Re-indexing after document changes
+
+The TF-IDF index is built once at startup from the `.txt` files in `./Korey-Lecture/`. The sequence in `website_auditor.py` lines 44–51 is:
+
+```python website_auditor.py
+# ── STEP 1: Ingest docs from Korey-Lecture/ (once) ───────
+docs = load_documents(docs_folder="./Korey-Lecture")
+
+# ── STEP 2: Chunk docs (once) ─────────────────────────────
+chunks = chunk_documents(docs)
+
+# ── STEP 3: Build TF-IDF retrieval index (once) ──────────
+retriever = Retriever(chunks)
+```
+
+Adding, removing, or editing `.txt` files in the folder while the process is running has no effect until you restart. The terminal will confirm the index is ready with:
+
+```text
+✅ Ready — docs loaded, chunked, indexed.
+   You can now audit multiple URLs without reloading.
+```
+
+<Note>
+  Building the index once at startup is intentional. It means you can audit many URLs in a single session with no per-request indexing cost. Only restart when your guideline documents themselves change.
+</Note>

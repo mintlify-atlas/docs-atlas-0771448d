@@ -1,80 +1,147 @@
 ---
-title: "Quickstart"
-description: "Start building awesome documentation in minutes"
+title: "Quickstart: install and run your first website audit"
+description: "Install dependencies, configure your Anthropic API key, add guideline documents, and run your first website SEO audit in under 5 minutes."
 ---
 
-## Get started in three steps
+GenAI SEO Optimizer is a Python CLI tool — getting it running takes four steps: clone the repo, install dependencies, set your API key, and add your guideline documents. Once started, you can audit any number of URLs in a single session without reloading.
 
-Get your documentation site running locally and make your first customization.
+<Steps>
+  <Step title="Clone the repository">
+    ```bash
+    git clone https://github.com/akshatbh00/GenAI-SEO-Optimizer.git
+    cd GenAI-SEO-Optimizer/Desktop/qwerty/website_auditor
+    ```
+  </Step>
 
-### Step 1: Set up your local environment
+  <Step title="Create and activate a virtual environment">
+    <Tabs>
+      <Tab title="macOS / Linux">
+        ```bash
+        python -m venv venv
+        source venv/bin/activate
+        ```
+      </Tab>
+      <Tab title="Windows">
+        ```bash
+        python -m venv venv
+        venv\Scripts\activate
+        ```
+      </Tab>
+    </Tabs>
+  </Step>
 
-<AccordionGroup>
-  <Accordion icon="copy" title="Clone your docs locally">
-    During the onboarding process, you created a GitHub repository with your docs content if you didn't already have one. You can find a link to this repository in your [dashboard](https://dashboard.mintlify.com).
-    
-    To clone the repository locally so that you can make and preview changes to your docs, follow the [Cloning a repository](https://docs.github.com/en/repositories/creating-and-managing-repositories/cloning-a-repository) guide in the GitHub docs.
-  </Accordion>
-  <Accordion icon="rectangle-terminal" title="Start the preview server">
-    1. Install the Mintlify CLI: `npm i -g mint`
-    2. Navigate to your docs directory and run: `mint dev`
-    3. Open `http://localhost:3000` to see your docs live!
-    
-    <Tip>Your preview updates automatically as you edit files.</Tip>
-  </Accordion>
-</AccordionGroup>
+  <Step title="Install dependencies">
+    ```bash
+    pip install -r requirements.txt
+    ```
 
-### Step 2: Deploy your changes
+    This installs the following packages:
 
-<AccordionGroup>
-  <Accordion icon="github" title="Install our GitHub app">
-    Install the Mintlify GitHub app from your [dashboard](https://dashboard.mintlify.com/settings/organization/github-app).
-    
-    Our GitHub app automatically deploys your changes to your docs site, so you don't need to manage deployments yourself.
-</Accordion>
-<Accordion icon="palette" title="Update your site name and colors">
-    For a first change, let's update the name and colors of your docs site.
+    | Package | Version | Purpose |
+    |---------|---------|---------|
+    | anthropic | ≥0.25.0 | Claude API client |
+    | requests | ≥2.31.0 | HTTP fetching |
+    | beautifulsoup4 | ≥4.12.0 | HTML parsing |
+    | lxml | ≥5.0.0 | HTML parser backend |
+    | python-dotenv | ≥1.0.0 | .env file loading |
+  </Step>
 
-    1. Open `docs.json` in your editor.
-    2. Change the `"name"` field to your project name.
-    3. Update the `"colors"` to match your brand.
-    4. Save and see your changes instantly at `http://localhost:3000`.
+  <Step title="Add your Anthropic API key">
+    Create a `.env` file in the `website_auditor/` directory:
 
-    <Tip>Try changing the primary color to see an immediate difference!</Tip>
-  </Accordion>
-</AccordionGroup>
+    ```bash .env
+    ANTHROPIC_API_KEY=sk-ant-your-key-here
+    ```
 
-### Step 3: Go live
+    Get your key from [console.anthropic.com](https://console.anthropic.com/).
 
-<Accordion icon="rocket" title="Publish your docs">
-  1. Commit and push your changes.
-  2. Your docs will update and be live in moments!
-</Accordion>
+    <Warning>
+      Never commit `.env` to version control. The `.gitignore` should exclude it — verify before pushing.
+    </Warning>
+  </Step>
+
+  <Step title="Add your guideline documents">
+    Place `.txt` files containing your SEO rules in the `Korey-Lecture/` folder. Each file should contain plain-text guidelines — for example:
+
+    ```text lecture-1.txt
+    Every page must have a unique title tag between 50 and 60 characters.
+    The title tag should include the primary keyword near the beginning.
+    ```
+
+    The tool loads all `.txt` files from this folder at startup. See [Preparing guideline documents](/usage/guideline-documents) for best practices.
+  </Step>
+
+  <Step title="Run the auditor">
+    ```bash
+    python website_auditor.py
+    ```
+
+    You'll see the startup sequence as documents are loaded, chunked, and indexed:
+
+    ```text
+    ============================================================
+       WEBSITE SEO AUDITOR  —  Powered by Claude API
+    ============================================================
+
+    📂 [INGESTION] Loading 85 file(s) from './Korey-Lecture' ...
+    ✂️  [CHUNKING] chunk_size=1500 chars  |  overlap=200 chars
+    🔍 [RETRIEVAL] TF-IDF index built over 312 chunks
+
+    ✅ Ready — docs loaded, chunked, indexed.
+
+    ------------------------------------------------------------
+    🔗 Enter website URL to audit (or 'quit' to exit):
+    ```
+
+    Enter any URL at the prompt. The tool will scrape it, retrieve relevant guideline chunks, and send everything to Claude for analysis.
+  </Step>
+</Steps>
+
+<Note>
+  Documents are loaded and indexed only once per session. You can audit as many URLs as you want without restarting.
+</Note>
+
+## What you'll see
+
+After entering a URL, the audit report is printed directly to your terminal:
+
+```text
+🌐 [SCRAPER] Fetching: https://example.com
+   ✅ Done  (12.4 KB)
+   📎 20 chunks retrieved (~3,800 tokens sent to Claude)
+🤖 [AUDITOR] Sending to Claude API ...
+
+════════════════════════════════════════════
+WEBSITE AUDIT REPORT
+════════════════════════════════════════════
+
+🔴 CRITICAL ISSUES
+1. Missing Meta Description
+   • Problem:   No meta description tag found
+   • Guideline: lecture-4.txt — every page must have a meta description
+   • Fix:       Add a <meta name="description"> tag with 150–160 chars
+
+✅ PASSED
+- HTTPS: Site uses a secure HTTPS connection
+...
+
+📋 SUMMARY
+The site has 1 critical issue and 2 moderate issues based on the provided guidelines...
+```
 
 ## Next steps
 
-Now that you have your docs running, explore these key features:
-
 <CardGroup cols={2}>
-
-<Card title="Write Content" icon="pen-to-square" href="/essentials/markdown">
-  Learn MDX syntax and start writing your documentation.
-</Card>
-
-<Card title="Customize style" icon="palette" href="/essentials/settings">
-  Make your docs match your brand perfectly.
-</Card>
-
-<Card title="Add code examples" icon="square-code" href="/essentials/code">
-  Include syntax-highlighted code blocks.
-</Card>
-
-<Card title="API documentation" icon="code" href="/api-reference/introduction">
-  Auto-generate API docs from OpenAPI specs.
-</Card>
-
+  <Card title="Guideline documents" icon="file-lines" href="/usage/guideline-documents">
+    Learn how to write effective SEO guideline files for better audit results.
+  </Card>
+  <Card title="Tuning parameters" icon="sliders" href="/guides/tuning">
+    Adjust chunk size and retrieval depth to balance quality and cost.
+  </Card>
+  <Card title="Saving reports" icon="floppy-disk" href="/usage/reports">
+    Save timestamped audit reports to disk for later review.
+  </Card>
+  <Card title="How it works" icon="diagram-project" href="/reference/how-it-works">
+    Explore the full ingestion, retrieval, and auditing pipeline.
+  </Card>
 </CardGroup>
-
-<Note>
-  **Need help?** See our [full documentation](https://mintlify.com/docs) or join our [community](https://mintlify.com/community).
-</Note>
